@@ -198,20 +198,24 @@ fn stats_is_read_only_and_reports_pins() {
     assert_eq!(initial["pinned"], 0);
     assert!(initial["disk_bytes"].is_u64());
 
-    assert!(bin()
-        .current_dir(&repo)
-        .env("UNWRECK_DIR", &store)
-        .args(["snap", "-m", "first"])
-        .status()
-        .unwrap()
-        .success());
-    assert!(bin()
-        .current_dir(&repo)
-        .env("UNWRECK_DIR", &store)
-        .args(["pin", "1"])
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        bin()
+            .current_dir(&repo)
+            .env("UNWRECK_DIR", &store)
+            .args(["snap", "-m", "first"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        bin()
+            .current_dir(&repo)
+            .env("UNWRECK_DIR", &store)
+            .args(["pin", "1"])
+            .status()
+            .unwrap()
+            .success()
+    );
 
     for _ in 0..2 {
         let out = bin()
