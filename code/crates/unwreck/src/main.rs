@@ -176,6 +176,12 @@ enum Cmd {
     },
     /// Interactive timeline with a file list and unified diff (enter restore, u undo, r redo).
     Tui,
+    /// Show read-only snapshot and local storage statistics.
+    Stats {
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Delete old snapshots and unreferenced blobs. Packs are rewritten only if more than 30% dead.
     Gc {
         /// Keep the newest N snapshots (overrides config `gc.keep_turns`, default 500).
@@ -269,6 +275,7 @@ fn real_main(cli: Cli) -> Result<()> {
             }
         }
         Cmd::Log { limit } => log(&store, limit)?,
+        Cmd::Stats { json } => stats(&store, json)?,
         Cmd::Diff { from, to, patch } => {
             let from_id = match from {
                 Some(id) => id,
@@ -571,6 +578,35 @@ fn timeline(store: &Store, limit: usize) -> Result<Vec<unwreck_tui::Row>> {
     }
     let skip = rows.len().saturating_sub(limit);
     Ok(rows.into_iter().skip(skip).collect())
+}
+
+/// Report statistics without creating a snapshot or modifying the store.
+fn stats(store: &Store, json: bool) -> Result<()> {
+    let snapshots = store.list()?.len();
+    let pinned = store.pinned()?.len();
+    let disk_bytes = store.du_bytes();
+    let (packs, pack_bytes, loose_objects) = store.stats()?;
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "snapshots": snapshots,
+                "pinned": pinned,
+                "disk_bytes": disk_bytes,
+                "packs": packs,
+                "pack_bytes": pack_bytes,
+                "loose_objects": loose_objects,
+            }))?
+        );
+    } else {
+        println!("Snapshots: {snapshots}");
+        println!("Pinned: {pinned}");
+        println!("Store size: {} bytes", disk_bytes);
+        println!("Packs: {packs} ({} bytes)", pack_bytes);
+        println!("Loose objects: {loose_objects}");
+    }
+    Ok(())
 }
 
 fn log(store: &Store, limit: usize) -> Result<()> {

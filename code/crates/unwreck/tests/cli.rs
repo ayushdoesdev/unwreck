@@ -177,3 +177,73 @@ fn diff_no_args_is_last_turn_start_vs_disk() {
     assert!(h.contains("last turn-start"), "{h}");
     assert!(h.contains("unwreck diff 12"), "{h}");
 }
+
+#[test]
+fn stats_is_read_only_and_reports_pins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let store = tmp.path().join("store");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("hello.txt"), b"hello").unwrap();
+
+    let before = bin()
+        .current_dir(&repo)
+        .env("UNWRECK_DIR", &store)
+        .args(["stats", "--json"])
+        .output()
+        .unwrap();
+    assert!(before.status.success(), "{:?}", before.stderr);
+    let initial: serde_json::Value = serde_json::from_slice(&before.stdout).unwrap();
+    assert_eq!(initial["snapshots"], 0);
+    assert_eq!(initial["pinned"], 0);
+    assert!(initial["disk_bytes"].is_u64());
+
+    assert!(bin()
+        .current_dir(&repo)
+        .env("UNWRECK_DIR", &store)
+        .args(["snap", "-m", "first"])
+        .status()
+        .unwrap()
+        .success());
+    assert!(bin()
+        .current_dir(&repo)
+        .env("UNWRECK_DIR", &store)
+        .args(["pin", "1"])
+        .status()
+        .unwrap()
+        .success());
+
+    for _ in 0..2 {
+        let out = bin()
+            .current_dir(&repo)
+            .env("UNWRECK_DIR", &store)
+            .args(["stats", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(value["snapshots"], 1);
+        assert_eq!(value["pinned"], 1);
+        assert!(value["packs"].is_u64());
+        assert!(value["pack_bytes"].is_u64());
+        assert!(value["loose_objects"].is_u64());
+    }
+    let out = bin()
+        .current_dir(&repo)
+        .env("UNWRECK_DIR", &store)
+        .arg("log")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), 1);
+
+    let human = bin()
+        .current_dir(&repo)
+        .env("UNWRECK_DIR", &store)
+        .arg("stats")
+        .output()
+        .unwrap();
+    assert!(human.status.success());
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("Snapshots: 1"), "{text}");
+    assert!(text.contains("Pinned: 1"), "{text}");
+}
