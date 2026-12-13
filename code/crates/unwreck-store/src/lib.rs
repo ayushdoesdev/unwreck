@@ -159,6 +159,12 @@ impl Store {
         for d in ["objects", "manifests", "tmp", "packs"] {
             ensure_private_dir(&root.join(d))?;
         }
+        Self::open_existing(root)
+    }
+
+    /// Load an existing store without creating directories or changing permissions.
+    pub fn open_existing(root: impl Into<PathBuf>) -> Result<Self> {
+        let root = root.into();
         let (index, next_pack) = load_index(&root.join("packs"))?;
         Ok(Self {
             root,

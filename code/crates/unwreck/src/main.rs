@@ -176,6 +176,12 @@ enum Cmd {
     },
     /// Interactive timeline with a file list and unified diff (enter restore, u undo, r redo).
     Tui,
+    /// Show read-only snapshot and local storage statistics.
+    Stats {
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Delete old snapshots and unreferenced blobs. Packs are rewritten only if more than 30% dead.
     Gc {
         /// Keep the newest N snapshots (overrides config `gc.keep_turns`, default 500).
@@ -220,6 +226,7 @@ fn real_main(cli: Cli) -> Result<()> {
                 *dry_run,
             );
         }
+        Cmd::Stats { json } => return stats(&root, *json),
         Cmd::Doctor { json } => {
             let store = open_store(&root)?;
             let report = doctor::run(&root, &store, *json)?;
@@ -314,7 +321,7 @@ fn real_main(cli: Cli) -> Result<()> {
             let (_tx, rx) = std::sync::mpsc::channel();
             watch_loop(&root, &store, quiet_ms, None, rx)?;
         }
-        Cmd::Hooks { .. } | Cmd::Doctor { .. } => unreachable!(),
+        Cmd::Hooks { .. } | Cmd::Doctor { .. } | Cmd::Stats { .. } => unreachable!(),
         Cmd::Tui => {
             let rows = timeline(&store, usize::MAX)?;
             let mut prev_map = std::collections::HashMap::new();
@@ -477,7 +484,7 @@ fn project_root(explicit: Option<&Path>) -> Result<PathBuf> {
 }
 
 /// Store lives OUTSIDE the worktree so `git clean -fdx` or `rm -rf .` can't take it out.
-fn open_store(root: &Path) -> Result<Store> {
+fn store_path(root: &Path) -> Result<PathBuf> {
     let base = match std::env::var_os("UNWRECK_DIR") {
         Some(d) => PathBuf::from(d),
         None => directories::ProjectDirs::from("dev", "unwreck", "unwreck")
@@ -486,7 +493,11 @@ fn open_store(root: &Path) -> Result<Store> {
             .to_path_buf(),
     };
     let key = blake3_hex(root.to_string_lossy().as_bytes());
-    Ok(Store::open(base.join("projects").join(&key[..16]))?)
+    Ok(base.join("projects").join(&key[..16]))
+}
+
+fn open_store(root: &Path) -> Result<Store> {
+    Ok(Store::open(store_path(root)?)?)
 }
 
 fn blake3_hex(b: &[u8]) -> String {
@@ -571,6 +582,44 @@ fn timeline(store: &Store, limit: usize) -> Result<Vec<unwreck_tui::Row>> {
     }
     let skip = rows.len().saturating_sub(limit);
     Ok(rows.into_iter().skip(skip).collect())
+}
+
+/// Report statistics without creating a snapshot or modifying the store.
+fn stats(root: &Path, json: bool) -> Result<()> {
+    let path = store_path(root)?;
+    let (snapshots, pinned, disk_bytes, storage) = if path.try_exists()? {
+        let store = Store::open_existing(path)?;
+        (
+            store.list()?.len(),
+            store.pinned()?.len(),
+            store.du_bytes(),
+            store.stats()?,
+        )
+    } else {
+        (0, 0, 0, (0, 0, 0))
+    };
+    let (packs, pack_bytes, loose_objects) = storage;
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "snapshots": snapshots,
+                "pinned": pinned,
+                "disk_bytes": disk_bytes,
+                "packs": packs,
+                "pack_bytes": pack_bytes,
+                "loose_objects": loose_objects,
+            }))?
+        );
+    } else {
+        println!("Snapshots: {snapshots}");
+        println!("Pinned: {pinned}");
+        println!("Store size: {} bytes", disk_bytes);
+        println!("Packs: {packs} ({} bytes)", pack_bytes);
+        println!("Loose objects: {loose_objects}");
+    }
+    Ok(())
 }
 
 fn log(store: &Store, limit: usize) -> Result<()> {

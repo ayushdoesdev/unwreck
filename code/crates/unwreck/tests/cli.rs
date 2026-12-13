@@ -177,3 +177,94 @@ fn diff_no_args_is_last_turn_start_vs_disk() {
     assert!(h.contains("last turn-start"), "{h}");
     assert!(h.contains("unwreck diff 12"), "{h}");
 }
+
+fn run_cli(repo: &std::path::Path, store: &std::path::Path, args: &[&str]) -> String {
+    let out = bin()
+        .current_dir(repo)
+        .env("UNWRECK_DIR", store)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn stats_does_not_create_a_store() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let store = tmp.path().join("store");
+    std::fs::create_dir(&repo).unwrap();
+
+    let json = run_cli(&repo, &store, &["stats", "--json"]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+        serde_json::json!({
+            "snapshots": 0,
+            "pinned": 0,
+            "disk_bytes": 0,
+            "packs": 0,
+            "pack_bytes": 0,
+            "loose_objects": 0,
+        })
+    );
+    let human = run_cli(&repo, &store, &["stats"]);
+    assert!(human.contains("Snapshots: 0"), "{human}");
+    assert!(human.contains("Store size: 0 bytes"), "{human}");
+    assert!(!store.exists());
+    assert_eq!(std::fs::read_dir(&repo).unwrap().count(), 0);
+}
+
+#[test]
+fn stats_is_read_only_and_reports_pins() {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let store = tmp.path().join("store");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(repo.join("hello.txt"), b"hello").unwrap();
+    let run = |args: &[&str]| run_cli(&repo, &store, args);
+    run(&["snap", "-m", "first"]);
+    run(&["pin", "1"]);
+
+    // A normal store open would recreate tmp and reset directory permissions.
+    let project = std::fs::read_dir(store.join("projects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::remove_dir(project.join("tmp")).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+    let json = run(&["stats", "--json"]);
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["snapshots"], 1);
+    assert_eq!(value["pinned"], 1);
+    assert_eq!(value["packs"], 1);
+    assert_eq!(value["loose_objects"], 0);
+    let pack_bytes = value["pack_bytes"].as_u64().unwrap();
+    assert!(pack_bytes > 0);
+    assert!(value["disk_bytes"].as_u64().unwrap() >= pack_bytes);
+
+    let human = run(&["stats"]);
+    assert!(human.contains("Snapshots: 1"), "{human}");
+    assert!(human.contains("Pinned: 1"), "{human}");
+    assert_eq!(run(&["stats", "--json"]), json);
+    assert!(!project.join("tmp").exists());
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(&project).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o500);
+    }
+
+    // log uses the normal store open, so check the filesystem before running it.
+    assert_eq!(run(&["log"]).lines().count(), 1);
+}

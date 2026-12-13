@@ -72,6 +72,7 @@ unwreck run -- aider
 | `unwreck pin <id>` / `unpin <id>` | Protect / unprotect a snapshot from garbage collection |
 | `unwreck pinned` | List protected snapshots |
 | `unwreck log [-n 20]` | Timeline, newest last |
+| `unwreck stats [--json]` | Read-only snapshot, pinned, and local storage statistics |
 | `unwreck diff [N [M]]` | No args: last turn-start vs disk. One id vs disk. Two ids vs each other. `--patch` for unified diffs |
 | `unwreck restore <id>` | Make the tree match that snapshot (`--only`, `--force`, `--dry-run`) |
 | `unwreck undo` / `redo` | Last turn boundary / the pre-restore snapshot |
